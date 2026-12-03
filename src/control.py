@@ -368,11 +368,20 @@ def _format_report(rows) -> str:
             cash = sum(r["cash"] for r in rows)
             if tot_mtm > 0:
                 pos_ratio = 1 - cash / tot_mtm
-                note = f"　（持股水位 {pos_ratio:.0%}、現金 {cash:,.0f}"
-                # 只有真的抱著一堆現金時，「少賠」才有一部分是配置而非選股功勞。
-                if bench < 0 and pos_ratio < 0.85:
-                    note += "；空頭少賠有一部分來自沒滿倉，非全是選股"
-                lines.append(note + "）")
+                lines.append(f"　（持股水位 {pos_ratio:.0%}、現金 {cash:,.0f}）")
+                # 把「領先大盤」拆成兩塊：有多少只是因為錢沒進場，有多少才是選股。
+                # 2026-12 實例：合計 -4.45% vs 大盤 -11.94%，帳面領先 +7.49% 很漂亮，
+                # 但持股水位只有 32%——光是「沒滿倉」就該有 32%×(-11.94%)=-3.82%，
+                # 選股實際貢獻是 -0.63%（負的）。只寫「有一部分來自沒滿倉」不夠，
+                # 不把數字算出來，看報告的人還是會把配置的功勞記到選股頭上。
+                expected = pos_ratio * bench
+                selection = tot_ret - expected
+                ssign = "🟢" if selection >= 0 else "🔴"
+                lines.append(f"　拆解：持股水位 {pos_ratio:.0%} × 大盤 {bench:+.2%}"
+                             f" = {expected:+.2%}（光是沒滿倉就該有的）")
+                lines.append(f"　　→ {ssign} 選股實際貢獻 {selection:+.2%}"
+                             f"（= 總報酬 {tot_ret:+.2%} 減掉上面那塊）")
+                lines.append("　　※ 水位取「現在」這一刻，期間內會變動，所以是估算不是精算")
     # 單一持股綁架整個帳戶時要講白：這種領先大盤是集中押注的結果，不是穩定實力。
     for label, sym, w in concentrated:
         lines.append(f"⚠️ 【{label}】{sym} 佔該帳戶 {w:.0%}——績效被單一持股主導，"

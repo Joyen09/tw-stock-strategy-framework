@@ -45,12 +45,19 @@ def test_each_account_compared_against_its_own_window(fake_taiex):
 
 
 def test_position_ratio_disclosed_in_bear_market(fake_taiex):
-    """空頭少賠有一部分只是沒滿倉，報告要講出來而不是全記在選股上。"""
+    """空頭少賠有一部分只是沒滿倉——而且要把那一部分**算出來**。
+
+    2026-12 的實例說明為什麼光提醒不夠：合計 -4.45% vs 大盤 -11.94%，
+    帳面「領先 +7.49%」看起來很強，但持股水位只有 32%，光是沒滿倉就該有
+    32%×(-11.94%) = -3.82%，選股實際貢獻是 **-0.63%（負的）**。
+    只寫「有一部分來自沒滿倉」，讀的人還是會把配置的功勞記到選股頭上。
+    """
     rows = [_row("lynch", -0.0834, "2026-06-22", cash=16255.0, mtm=62150.0)]
     msg = control._format_report(rows)
     assert "持股水位" in msg
-    assert "非全是選股" in msg
-    assert "74%" in msg  # 1 - 16255/62150
+    assert "74%" in msg          # 1 - 16255/62150
+    assert "選股實際貢獻" in msg   # 要有數字，不能只有提醒
+    assert "估算不是精算" in msg   # 水位是當下快照，不可假裝精確
 
 
 def test_no_cash_caveat_when_market_up(monkeypatch):
@@ -132,15 +139,35 @@ def test_normal_concentration_notes_but_does_not_warn(monkeypatch):
     assert "單一持股主導" not in msg  # 但沒有警告行
 
 
-def test_cash_caveat_only_when_meaningfully_underinvested(monkeypatch):
-    """持股水位 89% 時不能再說「少賠是因為沒滿倉」——那句話已不成立。"""
-    monkeypatch.setattr(control, "_taiex_returns_by_start", lambda s: {"2026-06-20": -0.0404})
-    high = _row2("a", 67803, 68136, 7619, 8446, [_pos("2330", 10, 1000.0, 1000.0)])
-    msg = control._format_report([high])
-    assert "持股水位 89%" in msg
-    assert "非全是選股" not in msg
+def test_selection_contribution_shrinks_as_cash_grows(monkeypatch):
+    """拆解要隨水位改變：抱愈多現金，能記在「選股」頭上的就愈少。
 
+    滿倉時帳面領先幾乎全是選股；空手時帳面領先幾乎全是配置。
+    這條測試鎖住的是「兩者不可以算成同一回事」。
+    """
     monkeypatch.setattr(control, "_taiex_returns_by_start", lambda s: {"2026-06-20": -0.1636})
+
+    # 89% 水位：沒滿倉只能解釋 0.89×(-16.36%) = -14.6%
+    high = _row2("a", 67803, 68136, 7619, 8446, [_pos("2330", 10, 1000.0, 1000.0)])
+    msg_high = control._format_report([high])
+    assert "持股水位 89%" in msg_high
+
+    # 74% 水位：沒滿倉能解釋得更多，選股該被記的功勞更少
     low = _row2("a", 67803, 62150, 16255, -5653, [_pos("2330", 10, 1000.0, 1000.0)])
-    msg2 = control._format_report([low])
-    assert "非全是選股" in msg2  # 26% 現金時這句仍成立
+    msg_low = control._format_report([low])
+    assert "持股水位 74%" in msg_low
+    for msg in (msg_high, msg_low):
+        assert "選股實際貢獻" in msg
+
+
+def test_selection_contribution_is_negative_when_lead_is_all_cash(monkeypatch):
+    """2026-12 的真實情境：帳面領先大盤 +7.49%，但選股其實是負貢獻。
+
+    這是整份報告最容易騙到自己的地方，所以用實際數字鎖死。
+    """
+    monkeypatch.setattr(control, "_taiex_returns_by_start", lambda s: {"2026-06-20": -0.1194})
+    row = _row2("a", 67803, 64788, 44342, 3370, [_pos("1477", 47, 208.5, 265.0)])
+    msg = control._format_report([row])
+    assert "持股水位 32%" in msg
+    assert "🔴 選股實際貢獻 -0." in msg      # 負的，不是 +7.49%
+    assert "領先大盤 +7.49%" in msg          # 帳面數字仍照實呈現，只是旁邊有拆解
