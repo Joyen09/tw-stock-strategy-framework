@@ -149,6 +149,9 @@ class PersistentPaperBroker(PaperBroker):
             pos = self.account.positions.get(a.symbol)
             if pos is None or pos.shares <= 0:
                 continue  # 沒持有就與我們無關
+            opened = self._opened_on(a.symbol)
+            if opened and a.date <= opened:
+                continue  # 除權息日當天或之後才買的，不享有這次權息
             res = apply_to_position(pos.shares, pos.avg_price, a)
             if res is None:
                 continue
@@ -172,6 +175,22 @@ class PersistentPaperBroker(PaperBroker):
             self.last_ca_date = newest
             self._save()
         return applied
+
+    def _opened_on(self, symbol: str):
+        """目前這個部位是哪天建立的；紀錄不完整（舊帳戶）就回 None。
+
+        2026-12-23 修：以前不看買進日，8/5 才買的 1303 被套用了 7/8 的除息，
+        憑空入帳現金並壓低成本。
+        """
+        opened = None
+        for t in getattr(self, "trades", []):
+            if t.get("symbol") != symbol:
+                continue
+            if t.get("side") == "BUY":
+                opened = opened or t.get("date")
+            elif t.get("side") == "SELL":
+                opened = None
+        return opened
 
     def _record_trade(self, order: Order, avg_before: float) -> None:
         """把成交寫進持久化紀錄。賣出時一併算實現損益 (已扣賣出手續費與證交稅)。

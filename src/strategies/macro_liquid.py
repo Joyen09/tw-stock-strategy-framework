@@ -17,6 +17,7 @@ from __future__ import annotations
 import numpy as np
 import pandas as pd
 
+from ..data.adjust import adjust_splits
 from ..models import Action, Signal
 from .base import Strategy, StrategyContext
 
@@ -28,20 +29,6 @@ DEFAULTS = dict(
     high_window=60,       # 回檔的參考高點
     max_pullback=0.15,    # 從高點回落多少就走
 )
-
-
-def adjust_splits(close: pd.Series) -> pd.Series:
-    """把配股/分割/減資造成的機械性跳空還原（向前調整，最新價不變）。
-
-    台股單日漲跌幅上限 10%，收盤對收盤超過這個範圍必然不是正常交易造成的。
-    不還原的話，分割當天會被當成暴跌觸發出場（HANDOFF：緯穎 6669 事故）。
-    一般現金股利不動，與 TAIEX（價格指數）同基準。
-    """
-    ratio = close / close.shift(1)
-    mech = ratio.where((ratio < 0.89) | (ratio > 1.115), 1.0).fillna(1.0)
-    # 第 t 天發生的跳空，要乘到 t 之前的所有價格上
-    after = mech[::-1].cumprod()[::-1].shift(-1).fillna(1.0)
-    return close * after
 
 
 def features(close: pd.Series, volume: pd.Series, p: dict) -> pd.DataFrame:

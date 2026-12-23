@@ -44,6 +44,12 @@ class CachingProvider(DataProvider):
             self._f[symbol] = self.inner.fundamentals(symbol)
         return self._f[symbol]
 
+    def fundamental_history(self, symbol: str):
+        key = ("history", symbol)
+        if key not in self._f:
+            self._f[key] = self.inner.fundamental_history(symbol)
+        return self._f[key]
+
     def benchmark(self, start: str, end: str) -> Optional[pd.Series]:
         key = (start, end)
         if key not in self._b:
@@ -142,6 +148,18 @@ class DiskCachingProvider(DataProvider):
             self._save(self._path(slug), data)
         self._mem_f[symbol] = data
         return data
+
+    def fundamental_history(self, symbol: str):
+        key = ("history", symbol)
+        if key not in self._mem_f:
+            path = self._path(f"fh_{symbol}")
+            data = self._load(path, self._f_ttl)
+            if data is None:
+                data = self.inner.fundamental_history(symbol)
+                if data is not None:
+                    self._save(path, data)
+            self._mem_f[key] = data
+        return self._mem_f[key]
 
     _NONE = "__NONE__"  # 磁碟哨兵：記住「這次 TAIEX 抓不到」，避免每次重跑都再等一次逾時
 

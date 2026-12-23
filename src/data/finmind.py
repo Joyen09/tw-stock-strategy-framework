@@ -226,6 +226,39 @@ class FinMindProvider(DataProvider):
 
         return f
 
+    def fundamental_history(self, symbol: str, start: str = "2019-01-01"):
+        """回測用的財報歷史：每筆都標上「何時公布」，見 src/data/pit.py。
+
+        與 fundamentals() 不同，這裡抓不到就讓錯誤往外拋——靜默回 None 會讓策略
+        少看到條件卻照跑，產生看似正常的錯誤結果。
+        """
+        from .pit import FundamentalHistory, quarter_available, revenue_available
+
+        def q(piv, keys):
+            s = self._col(piv, keys)
+            if s is None:
+                return None
+            fin = symbol.startswith(("28", "58"))
+            return pd.Series(s.to_numpy(), index=pd.DatetimeIndex(
+                [quarter_available(d, fin) for d in s.index]))
+
+        kw = dict(stock_id=symbol, start_date=start)
+        per = self._call(self.api.taiwan_stock_per_pbr, what=f"{symbol} PER/PBR", **kw)
+        inc = self._pivot(self._call(self.api.taiwan_stock_financial_statement,
+                                     what=f"{symbol} 損益表", **kw))
+        bs = self._pivot(self._call(self.api.taiwan_stock_balance_sheet,
+                                    what=f"{symbol} 資產負債表", **kw))
+        mr = self._call(self.api.taiwan_stock_month_revenue, what=f"{symbol} 月營收", **kw)
+        pe = rev = None
+        if per is not None and not per.empty:
+            pe = pd.Series(pd.to_numeric(per["PER"], errors="coerce").to_numpy(),
+                           index=pd.to_datetime(per["date"]))
+        if mr is not None and not mr.empty:
+            rev = pd.Series(mr["revenue"].astype(float).to_numpy(), index=pd.DatetimeIndex(
+                [revenue_available(y, m) for y, m in zip(mr["revenue_year"], mr["revenue_month"])]))
+        return FundamentalHistory(symbol, pe=pe, eps=q(inc, self._EPS), assets=q(bs, self._ASSETS),
+                                  liab=q(bs, self._LIAB), revenue=rev)
+
     def corporate_actions(self, symbol: str, start: str, end: str) -> list:
         """該檔在期間內的除權息事件（給模擬帳調整股數/現金用）。
 

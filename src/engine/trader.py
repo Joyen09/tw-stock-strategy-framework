@@ -13,6 +13,7 @@ from typing import List, Optional
 import pandas as pd
 
 from ..broker.base import Broker, Order, OrderSide
+from ..data.adjust import adjust_ohlcv
 from ..data.base import DataProvider
 from ..models import Action, Position
 from ..strategies.base import Strategy, StrategyContext
@@ -151,7 +152,8 @@ class LiveTrader:
             df = self.provider.history(sym, start, end)
             if df.empty:
                 continue
-            df = self._apply_realtime(df, sym, end)
+            # 分割/配股還原（最新價不變）：否則股數雖已調整，均線與近期低點仍是舊價位，會誤觸出場
+            df = adjust_ohlcv(self._apply_realtime(df, sym, end))
             price = float(df["close"].iloc[-1])
             pos = self._current_position(sym)
             b = bench.reindex(df.index).ffill() if bench is not None else None

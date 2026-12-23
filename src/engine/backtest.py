@@ -20,6 +20,7 @@ import pandas as pd
 
 from ..broker.base import Order, OrderSide
 from ..broker.paper import PaperBroker
+from ..data.adjust import adjust_ohlcv
 from ..data.base import DataProvider
 from ..models import Action, Position
 from ..strategies.base import Strategy, StrategyContext
@@ -47,6 +48,8 @@ class BacktestResult:
     # 濾網從代理換回真 TAIEX，lynch×tw50 的 WF 夏普就從 0.27 變成 -0.35。
     # 以前只 print 一行警告，結果物件不留痕 → 兩次跑的數字不一樣卻找不到原因。
     regime_proxy: bool = False
+    # True = 基本面用「最新一期」評估整段歷史（偷看未來），數字不可當真。
+    fundamentals_lookahead: bool = False
 
     # --- 績效指標 ---
     @property
@@ -107,7 +110,12 @@ class Backtester:
         regime_filter: bool = False,
         regime_ma: int = 200,
         compound: bool = False,
+        pit_fundamentals: bool = True,
+        split_adjust: bool = True,
     ):
+        # 兩個開關只為了重現舊結果做對照，平常不要關。
+        self.pit_fundamentals = pit_fundamentals
+        self.split_adjust = split_adjust
         self.provider = provider
         self.initial_cash = initial_cash
         self.position_pct = position_pct
@@ -146,10 +154,16 @@ class Backtester:
         start_ts = pd.Timestamp(start)
 
         data: Dict[str, pd.DataFrame] = {s: self.provider.history(s, fetch_start, end) for s in symbols}
+        if self.split_adjust:  # 不還原的話，分割/配股當天會被當成暴跌
+            data = {s: adjust_ohlcv(df) for s, df in data.items()}
         # 只有需要基本面的策略才抓財報，省 FinMind 呼叫次數 (技術面策略免抓)。
-        funds = {}
+        funds, fund_hist, lookahead = {}, {}, False
         if getattr(strategy, "requires_fundamentals", False):
-            funds = {s: self.provider.fundamentals(s) for s in symbols}
+            if self.pit_fundamentals:
+                fund_hist = {s: self.provider.fundamental_history(s) for s in symbols}
+            snap = [s for s in symbols if fund_hist.get(s) is None]
+            funds = {s: self.provider.fundamentals(s) for s in snap}
+            lookahead = bool(snap)
         # 籌碼 (三大法人買賣超)：只有籌碼類策略才抓。
         chips_all: Dict[str, Optional[pd.DataFrame]] = {}
         if getattr(strategy, "requires_chips", False):
@@ -177,6 +191,12 @@ class Backtester:
         trades: List[Trade] = []
         cooldown_until: Dict[str, int] = {}  # 每檔賣出後，到第幾根才可再買
 
+        # 逐日迴圈裡會重複用到的東西先算好（結果與逐日切片相同，只是快很多）
+        bench_aligned = {} if bench_full is None else {
+            s: bench_full.reindex(df.index).ffill() for s, df in data.items() if not df.empty}
+        closes = {s: df["close"].reindex(all_dates).ffill().to_numpy()
+                  for s, df in data.items() if not df.empty}
+
         for i, date in enumerate(all_dates):
             if date < start_ts:
                 continue  # 暖身期：只餵指標用的歷史，不交易、也不計入權益曲線
@@ -192,7 +212,7 @@ class Backtester:
                 pos = broker.account.positions.get(sym, Position(sym))
                 bench = None
                 if bench_full is not None:
-                    bench = bench_full.reindex(window.index).ffill()
+                    bench = bench_aligned[sym].loc[:date]
 
                 # 籌碼只餵「前一交易日(含)以前」：法人資料盤後才公布，避免偷看當日籌碼 (T+1 執行)。
                 chips_win = None
@@ -202,7 +222,8 @@ class Backtester:
                 ctx = StrategyContext(
                     symbol=sym,
                     prices=window,
-                    fundamentals=funds.get(sym),
+                    fundamentals=(fund_hist[sym].asof(date) if fund_hist.get(sym) is not None
+                                  else funds.get(sym)),
                     benchmark=bench,
                     position=pos if pos.shares > 0 else None,
                     chips=chips_win,
@@ -218,7 +239,7 @@ class Backtester:
                         if mkt == mkt and mkt_ma == mkt_ma and mkt < mkt_ma:
                             continue
                     # 複利用當前權益、否則用初始資金當基準
-                    base_cap = self._equity(broker, data, date) if self.compound else self.initial_cash
+                    base_cap = self._equity(broker, closes, i) if self.compound else self.initial_cash
                     budget = base_cap * self.position_pct * sig.strength
                     if self.allow_odd_lot:
                         shares = int(budget // price)               # 零股：1 股為單位
@@ -234,10 +255,11 @@ class Backtester:
                         cooldown_until[sym] = i + self.cooldown_days
                         trades.append(Trade(date, sym, "SELL", order.shares, price, sig.reason))
 
-            equity.append((date, self._equity(broker, data, date)))
+            equity.append((date, self._equity(broker, closes, i)))
 
         curve = pd.Series(dict(equity)).sort_index()
-        return BacktestResult(curve, trades, self.initial_cash, regime_proxy=regime_proxy)
+        return BacktestResult(curve, trades, self.initial_cash, regime_proxy=regime_proxy,
+                              fundamentals_lookahead=lookahead)
 
     @staticmethod
     def _synthetic_benchmark(data: Dict[str, pd.DataFrame]) -> Optional[pd.Series]:
@@ -256,10 +278,6 @@ class Backtester:
         idx = norm.mean(axis=1, skipna=True)
         return idx.dropna()
 
-    def _equity(self, broker: PaperBroker, data: Dict[str, pd.DataFrame], date) -> float:
-        prices = {}
-        for sym, df in data.items():
-            sub = df.loc[:date]
-            if not sub.empty:
-                prices[sym] = float(sub["close"].iloc[-1])
+    def _equity(self, broker: PaperBroker, closes: dict, i: int) -> float:
+        prices = {p.symbol: float(closes[p.symbol][i]) for p in broker.positions()}
         return broker.equity(prices)

@@ -89,6 +89,9 @@ def test_avg_price_never_goes_negative():
 def _broker(tmp_path, sym="6669", shares=1, price=5925.0):
     b = PersistentPaperBroker(path=str(tmp_path / "p.json"), cash=100_000)
     b.place_order(Order(sym, OrderSide.BUY, shares, price, "建倉"))
+    for t in b.trades:
+        t["date"] = "2026-08-04"   # 買進日要早於除權息日才享有權息
+    b._save()
     return b
 
 
@@ -122,6 +125,7 @@ def test_idempotency_survives_restart(tmp_path):
     path = str(tmp_path / "p.json")
     b1 = PersistentPaperBroker(path=path, cash=100_000)
     b1.place_order(Order("6669", OrderSide.BUY, 1, 5925.0, "建倉"))
+    b1.trades[-1]["date"] = "2026-08-04"
     a = classify(7800.0, 2614.99, "權", "6669", "2026-09-02")
     b1.apply_corporate_actions([a])
 
@@ -150,3 +154,11 @@ def test_cash_dividend_credits_account(tmp_path):
     cash_before = b.cash()
     b.apply_corporate_actions([classify(48.7, 46.95, "息", "2886", "2026-08-13")])
     assert b.cash() == pytest.approx(cash_before + 194 * 1.75)
+
+
+def test_dividend_before_purchase_is_not_credited(tmp_path):
+    """2026-12-23 稽核發現：8/5 才買的 1303 被套用了 7/8 的除息。"""
+    b = _broker(tmp_path, sym="1303", shares=43, price=170.5)
+    cash = b.cash()
+    assert b.apply_corporate_actions([classify(166.5, 165.7, "息", "1303", "2026-07-08")]) == []
+    assert b.cash() == cash and b.positions()[0].avg_price == pytest.approx(170.5)

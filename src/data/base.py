@@ -19,6 +19,10 @@ class DataProvider:
         """回傳個股最新基本面，無則回 None。"""
         return None
 
+    def fundamental_history(self, symbol: str):
+        """回傳 pit.FundamentalHistory（回測用，避免偷看未來財報）；不支援就回 None。"""
+        return None
+
     def benchmark(self, start: str, end: str) -> Optional[pd.Series]:
         """回傳大盤 (加權指數) 收盤價，供相對強弱用。"""
         return None
