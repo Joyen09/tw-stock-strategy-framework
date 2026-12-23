@@ -78,3 +78,44 @@ def test_split_does_not_trigger_exit_or_fake_loss():
     old = Backtester(Fake(None, split=True), split_adjust=False).run(build("lynch"), **kw)
     assert not [t for t in ok.trades if t.side == "SELL"] and ok.total_return > 0
     assert [t for t in old.trades if t.side == "SELL"] and old.total_return < 0
+
+
+class Many:
+    """10 檔隨機股，其中幾檔有分割，財報時間點各自不同。"""
+
+    def history(self, s, a, b):
+        idx = pd.bdate_range("2019-06-03", "2025-12-31")
+        r = np.random.default_rng(int(s))
+        c = pd.Series(100 * np.exp(np.cumsum(r.normal(0.0004, 0.018, len(idx)))), index=idx)
+        if int(s) % 3 == 0:
+            c[idx >= "2023-03-01"] /= 4
+        return pd.DataFrame({"open": c, "high": c, "low": c, "close": c, "volume": 1e6}).loc[a:b]
+
+    def benchmark(self, a, b):
+        idx = pd.bdate_range("2019-06-03", "2025-12-31")
+        r = np.random.default_rng(99)
+        return pd.Series(8000 * np.exp(np.cumsum(r.normal(0.0003, 0.01, len(idx)))), index=idx).loc[a:b]
+
+    def fundamental_history(self, s):
+        r = np.random.default_rng(1000 + int(s))
+        av = pd.DatetimeIndex([quarter_available(d) for d in pd.date_range("2019-03-31", periods=27, freq="QE")])
+        m = pd.DatetimeIndex([revenue_available(p.year, p.month)
+                              for p in pd.period_range("2019-01", "2025-11", freq="M")])
+        idx = pd.bdate_range("2019-06-03", "2025-12-31")
+        return FundamentalHistory(s, pe=pd.Series(r.uniform(8, 30, len(idx)), index=idx),
+                                  eps=pd.Series(r.uniform(1, 1.6, 27), index=av),
+                                  assets=pd.Series(100.0, index=av), liab=pd.Series(40.0, index=av),
+                                  revenue=pd.Series(r.uniform(90, 130, len(m)), index=m))
+
+
+@pytest.mark.parametrize("pit,split", [(True, True), (False, False)])
+def test_fast_lynch_equals_engine(pit, split):
+    from tools.lynch_pit_study import LongRange, Signals, run
+    p = LongRange(Many(), "2025-12-31")
+    syms, period = [str(i) for i in range(10)], ("2021-07-01", "2022-12-30")
+    a = run(Signals(p), syms, period, pit=pit, split=split)
+    b = Backtester(p, regime_filter=True, pit_fundamentals=pit, split_adjust=split
+                   ).run(build("lynch"), syms, *period)
+    key = lambda r: [(t.date, t.symbol, t.side) for t in r.trades]
+    assert len(b.trades) > 20 and key(a) == key(b)
+    assert a.total_return == pytest.approx(b.total_return, abs=2e-4)   # 還原基準日不同造成的零股差
