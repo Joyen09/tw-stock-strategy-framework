@@ -232,11 +232,24 @@ def to_array(kb):
     return np.column_stack([ts.hour * 60 + ts.minute, kb.Open, kb.High, kb.Low, kb.Close, kb.Volume]).astype(float)
 
 
+def _contract(api, sym):
+    try:
+        return api.Contracts.Stocks[sym]
+    except KeyError:
+        return None
+
+
 def fetch(api, picks):
     KB.mkdir(parents=True, exist_ok=True)
     todo = [(r.sym, r.date) for r in picks.itertuples()
             if not (KB / f"{r.sym}_{r.date:%Y%m%d}.npy").exists()]
     print(f"要抓 {len(todo)} 個股日的分 K", flush=True)
+    # 已下市的股票永豐沒有合約、抓不到歷史分 K，只能整檔排除（會列出來，不靜默）
+    known = {x: _contract(api, x) for x in {q for q, _ in todo}}
+    gone = sorted(x for x, c in known.items() if c is None)
+    if gone:
+        print(f"  查無合約、排除：{','.join(gone)}（{sum(q in gone for q, _ in todo)} 個股日）", flush=True)
+        todo = [q for q in todo if q[0] not in gone]
     t0, fails = time.time(), 0
     for i, (s, d) in enumerate(todo):
         if i % 200 == 0:
@@ -247,7 +260,7 @@ def fetch(api, picks):
                 return False
         day = f"{d:%Y-%m-%d}"
         try:
-            a = to_array(api.kbars(api.Contracts.Stocks[s], start=day, end=day))
+            a = to_array(api.kbars(known[s], start=day, end=day))
         except Exception as e:
             fails += 1
             print(f"  {s} {day} 失敗：{type(e).__name__}", flush=True)

@@ -87,3 +87,15 @@ def test_random_walk_has_no_edge():
             rows.append((d, s, 50.0))
     checks = report(data, pd.DataFrame(rows, columns=["date", "sym", "prev"]))
     assert not all(ok for _, ok, _ in checks) and not checks[1][1]
+
+
+def test_fetch_skips_delisted(tmp_path, monkeypatch):
+    from types import SimpleNamespace as N
+    from tools import orb_study as o
+    monkeypatch.setattr(o, "KB", tmp_path)
+    monkeypatch.setattr(o.time, "sleep", lambda s: None)
+    kb = N(ts=[pd.Timestamp("2024-01-02 09:01").value], Open=[1], High=[1], Low=[1], Close=[1], Volume=[1])
+    api = N(Contracts=N(Stocks={"2352": 1}), usage=lambda: N(remaining_bytes=9e9), kbars=lambda c, start, end: kb)
+    d = pd.date_range("2024-01-02", periods=30)
+    p = pd.DataFrame({"sym": ["2809"] * 30 + ["2352"] * 30, "date": list(d) * 2})
+    assert o.fetch(api, p) and len(list(tmp_path.iterdir())) == 30
