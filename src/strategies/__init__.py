@@ -10,6 +10,7 @@ from .momentum import MomentumStrategy
 from .trust import TrustStrategy
 from .floor import FloorStrategy
 from .raiho import RaihoStrategy
+from .macro_liquid import MacroLiquidStrategy
 from .us_overnight import USOvernightStrategy
 
 # 名稱 -> 策略類別，供 CLI / 設定檔以字串選用。
@@ -25,6 +26,7 @@ REGISTRY = {
     "floor": FloorStrategy,
     "raiho": RaihoStrategy,
     "us_overnight": USOvernightStrategy,
+    "macro_liquid": MacroLiquidStrategy,
 }
 
 
@@ -50,6 +52,7 @@ __all__ = [
     "FloorStrategy",
     "RaihoStrategy",
     "USOvernightStrategy",
+    "MacroLiquidStrategy",
     "REGISTRY",
     "build",
 ]
