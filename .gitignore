@@ -25,6 +25,7 @@ env/
 *.csv
 *.parquet
 data_cache/
+whale_data/
 output/
 *.log
 
