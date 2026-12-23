@@ -17,7 +17,7 @@ def test_c_scales_in_and_goes_full_above_ma():
     dd = CRASH / 100 - 1
     spell = t.iloc[305:345]
     assert t.iloc[299] == 1.0 and set(np.round(spell, 3)) == {0.0, 0.333, 0.667, 1.0}
-    assert (spell[(dd <= -0.21) & (dd > -0.29)] == pytest.approx(1 / 3))
+    assert np.allclose(spell[(dd.iloc[305:345] <= -0.21) & (dd.iloc[305:345] > -0.29)], 1 / 3)
     assert target_b(CRASH).iloc[310:345].max() == 0.0 and t.iloc[-1] == 1.0
 
 
